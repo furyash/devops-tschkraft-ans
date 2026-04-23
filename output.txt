@@ -1,0 +1,374 @@
+Take-Home Assignment: Senior
+DevOps/Infrastructure Engineer
+Company: TechKraft
+Position: Senior DevOps/Infrastructure Engineer
+Time Limit: 2.5 hours (150 minutes)
+Format: Take-home, submit via GitHub repository
+Overview
+This assignment tests the technical skills required for the role:
+infrastructure design, Infrastructure as Code (IaC), Linux
+administration, Python/Bash scripting, CI/CD pipeline understanding,
+and problem-solving ability. It reflects real infrastructure challenges
+TechKraft faces.
+Submission: Create a public GitHub repository with your solution and
+share the link. Include a README.md explaining your approach,
+assumptions, and time spent on each section.
+Scenario
+Context
+TechKraft is a growing engineering company with the following
+current infrastructure:
+AWS: Single AWS account with production workloads
+3 EC2 instances (t3.medium) running backend services
+1 RDS MySQL instance (db.t3.medium)
+Single DNS server (EC2 instance running Unbound) - CRITICAL:
+Single Point of Failure
+Basic VPC with public subnets only
+No private subnets or NAT gateways
+• 
+◦ 
+◦ 
+◦ 
+◦ 
+◦ 
+On-Premises:
+2 Proxmox VE servers (24-core/128GB, 32-core/64GB)
+pfSense firewall
+UniFi network equipment
+FreeRADIUS server
+CI/CD: GitHub Actions with basic workflows
+Team: 11 engineers needing mentorship on DevOps practices
+Problems to Solve
+Based on the job description, the candidate should address:
+DNS Single Point of Failure - Current Unbound DNS is on a single
+EC2 instance
+No Infrastructure as Code - All infrastructure is manual
+Basic VPC Design - No private subnets, no redundancy
+Limited Monitoring - No observability stack
+Scripting/Automation Gaps - Manual processes need automation
+Assignment Requirements
+Part 1: Infrastructure Analysis (30 minutes)
+Review the following Terraform code (intentionally contains issues)
+and identify problems:
+• 
+◦ 
+◦ 
+◦ 
+◦ 
+• 
+• 
+1. 
+2. 
+3. 
+4. 
+5. 
+# main.tf - Contains issues
+provider "aws" {
+  region = "us-east-1"
+}
+resource "aws_vpc" "main" {
+  cidr_block           = "10.0.0.0/16"
+  enable_dns_hostnames = true
+  enable_dns_support   = true
+}
+resource "aws_subnet" "public" {
+  count             = 2
+  vpc_id            = aws_vpc.main.id
+  cidr_block        = "10.0.${count.index}.0/24"
+  availability_zone = ["us-east-1a", "us-east-1b"][count.index]
+  map_public_ip_on_launch = true
+}
+resource "aws_instance" "web" {
+  count         = 3
+  ami           = "ami-0c55b159cbfafe1f0"
+  instance_type = "t3.medium"
+  subnet_id     = aws_subnet.public[count.index % 2].id
+  tags = {
+    Name = "web-server-${count.index + 1}"
+  }
+}
+resource "aws_security_group" "web" {
+  name        = "web-sg"
+  description = "Security group for web servers"
+  vpc_id      = aws_vpc.main.id
+  ingress {
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+  ingress {
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+Tasks:
+List all security issues in the code (minimum 6)
+List all architectural problems (minimum 5)
+Explain what changes you would make for production-readiness
+Part 2: Linux System Administration (25 minutes)
+A. Troubleshooting Scenario (15 minutes)
+One of your web servers (10.0.1.50) is unresponsive. SSH connection
+times out.
+resource "aws_db_instance" "mysql" {
+  identifier     = "techkraft-db"
+  engine         = "mysql"
+  engine_version = "8.0"
+  instance_class = "db.t3.medium"
+  allocated_storage = 20
+  username = "admin"
+  password = "changeme123"  
+  vpc_security_group_ids = [aws_security_group.web.id]
+  db_name                 = "techkraft"
+  skip_final_snapshot       = true
+  deletion_protection       = false  
+  backup_retention_period   = 0     
+}
+resource "aws_s3_bucket" "uploads" {
+  bucket = "techkraft-uploads"
+}
+# Output - Missing important outputs
+output "web_ips" {
+  value = aws_instance.web[*].private_ip
+}
+1. 
+2. 
+3. 
+Provide the commands you would run to diagnose the issue, in
+order:
+How would you verify network connectivity from your jump host?
+Once you confirm network is working, how would you check if SSH
+service is running?
+If SSH is running but you still can’t connect, what could be the
+issue?
+How would you check CPU, memory, and disk usage?
+How would you check recent system logs for errors?
+B. Docker Container Task (10 minutes)
+Write a multi-stage Dockerfile for a simple Python Flask application:
+Stage 1 (builder): Install dependencies, compile any C extensions
+Stage 2 (production): Use minimal base image (alpine or slim),
+copy only necessary files
+Requirements:
+Python 3.11+
+Non-root user for security
+Health check endpoint
+Proper startup command
+1. 
+2. 
+3. 
+4. 
+5. 
+• 
+• 
+• 
+◦ 
+◦ 
+◦ 
+◦ 
+# app.py
+from flask import Flask, jsonify
+import os
+app = Flask(__name__)
+@app.route('/health')
+def health():
+return jsonify({"status": "healthy"})
+@app.route('/')
+def index():
+return jsonify({"message": "TechKraft API v1.0"})
+if__name__=='__main__':
+    app.run(host='0.0.0.0', port=5000)
+Part 3: Python Scripting (30 minutes)
+Write a Python script ec2_monitor.py that:
+Query AWS EC2 - Use boto3 to list all running EC2 instances in the
+account
+Get CPU Metrics - Query CloudWatch for CPU utilization (last 1
+hour , 5-minute intervals)
+Generate Report - Create a JSON report with: 
+Instance ID, Name, Type
+Average, Min, Max CPU utilization
+Flag instances where avg CPU > 80%
+File Processing - Read instance tags from a JSON config file
+Error Handling - Handle AWS API errors gracefully, log
+appropriately
+Requirements: - Use argparse for CLI arguments (–region, –threshold,
+–output) - Use boto3 for AWS interactions - Proper logging with log
+levels - Type hints where appropriate - Export report to JSON file
+Config file format (config.json):
+Part 4: Bash Scripting (20 minutes)
+Write a bash script analyze_nginx_logs.sh that:
+Parse Nginx Access Log - Process /var/log/nginx/access.log
+Top 10 IPs - Find top 10 IP addresses by request count
+Error Analysis - Calculate percentage of 4xx and 5xx errors
+Endpoint Statistics - Top 10 most accessed endpoints
+Summary Report - Output formatted report to stdout
+Requirements: - Handle different log formats - Use awk, sed, sort, uniq
+(no external dependencies besides standard Linux tools) - Accept log
+file path as argument - Display results in a readable table format -
+Handle missing/malformed log entries gracefully
+Sample output format:
+1. 
+2. 
+3. 
+◦ 
+◦ 
+◦ 
+4. 
+5. 
+{
+"alert_threshold": 80,
+"notification_email": "ops@techkraft.com",
+"regions": ["us-east-1", "us-west-2"]
+}
+1. 
+2. 
+3. 
+4. 
+5. 
+Part 5: Network Architecture Design (20 minutes)
+Scenario: Design a redundant DNS architecture for TechKraft.
+Current State: - Single Unbound DNS server on EC2 - No failover
+mechanism - No redundancy
+Requirements: 1. Design a redundant DNS architecture using AWS
+Route 53 2. Include primary/secondary failover mechanisms 3. Ensure
+low latency for Nepal-based users (consider region selection) 4. Include
+health check configuration 5. Consider cost optimization
+Deliverable: Describe your architecture with: - Architecture diagram
+(ASCII or description) - Key components and their purposes - Failover
+logic and health checks - Latency considerations for South Asia - Cost
+estimates (rough monthly) - Implementation timeline estimate
+Part 6: CI/CD Pipeline Review (15 minutes)
+Current GitHub Actions workflow:
+=== Nginx Log Analysis Report ===
+Total Requests: 15,234
+Unique IPs: 892
+4xx Errors: 234 (1.54%)
+5xx Errors: 12 (0.08%)
+Top 10 IPs:
+  1. 203.0.113.50    2,341 requests
+  2. 198.51.100.23   1,892 requests
+  ...
+Top 10 Endpoints:
+  1. /api/v1/users    3,421 requests
+  2. /api/v1/products 2,156 requests
+  ...
+name: Deploy Backend
+on:
+push:
+branches: [main]
+jobs:
+Tasks:
+Identify problems with this pipeline (minimum 4)
+Propose improvements for a production-ready CI/CD pipeline
+including: 
+Security scanning
+Testing strategy
+Approval gates
+Rollback mechanism
+Environment promotion (dev → staging → prod)
+Kubernetes Section (Bonus - Not Timed)
+If you have Kubernetes experience, also provide:
+Evaluation Criteria
+Category WeightWhat We’re Looking For
+Technical Depth25% Deep AWS/Terraform/Linux/Docker
+knowledge
+deploy:
+runs-on: ubuntu-latest
+steps:
+- uses: actions/checkout@v3
+- name: Run tests
+        run: |
+          pip install -r requirements.txt
+          pytest
+- name: Deploy to server
+        run: |
+          echo "Deploying..."
+          # Direct rsync to server - no approval, no rollback
+1. 
+2. 
+◦ 
+◦ 
+◦ 
+◦ 
+◦ 
+# deployment.yaml for the Flask app from Part 2
+# Include: Deployment, Service, HorizontalPodAutoscaler
+# Requirements: 
+# - 2 replicas minimum
+# - Resource limits
+# - Liveness/readiness probes
+# - Environment variables from ConfigMap
+Category WeightWhat We’re Looking For
+Problem
+Identification 20% Systematic approach, identifies edge
+cases
+Scripting Skills 20% Python (boto3, API) + Bash (text
+processing)
+Production
+Mindset 15% Scalability, security, monitoring, cost
+Communication10% Clear explanations, structured
+responses
+Leadership
+Potential 10% Mentorship mindset, team thinking
+Tips
+Focus on quality over quantity
+Explain why something is a problem, not just what is wrong
+Consider real-world constraints (cost, time, team skills)
+Think about how this infrastructure would scale
+Show awareness of Nepal-specific considerations (latency,
+timezone)
+Time management: Allocate ~30 min for Parts 1-3, ~20 min for Parts
+4-6
+Submission Instructions
+Create a private GitHub repository
+Structure:
+• 
+• 
+• 
+• 
+• 
+• 
+1. 
+2. 
+/
+├── README.md
+├── part1-terraform/
+│   └── analysis.md
+├── part2-linux/
+│   ├── troubleshooting.md
+│   └── Dockerfile
+├── part3-python/
+│   ├── ec2_monitor.py
+│   └── config.json
+Add README.md with:
+Your name and contact
+Brief explanation of each part’s solution
+Any assumptions you made
+Time spent on each section
+Tools/versions used
+Time Management: - Part 1: 30 min - Part 2: 25 min - Part 3: 30 min -
+Part 4: 20 min - Part 5: 20 min - Part 6: 15 min - Buffer: 10 min
+Total: 150 minutes (2.5 hours)
+Good luck! We’re looking forward to seeing your solution. This role
+combines hands-on infrastructure work with technical mentorship -
+show us both sides of your skill set.
+├── part4-bash/
+│   └── analyze_nginx_logs.sh
+├── part5-network/
+│   └── architecture.md
+├── part6-cicd/
+│   └── improvements.md
+└── (bonus) k8s/
+    └── deployment.yaml
+3. 
+◦ 
+◦ 
+◦ 
+◦ 
+◦ 

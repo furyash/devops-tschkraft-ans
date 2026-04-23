@@ -1,0 +1,214 @@
+---
+# =============================================================================
+# TechKraft Flask API - Kubernetes Manifests
+# Includes: ConfigMap, Deployment, Service, HorizontalPodAutoscaler
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# ConfigMap - Application environment variables
+# ---------------------------------------------------------------------------
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: techkraft-flask-config
+  namespace: production
+  labels:
+    app: techkraft-flask-api
+    component: backend
+data:
+  FLASK_ENV: "production"
+  PORT: "5000"
+  APP_NAME: "techkraft-api"
+  LOG_LEVEL: "INFO"
+
+---
+# ---------------------------------------------------------------------------
+# Deployment - Flask API with production hardening
+# ---------------------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: techkraft-flask-api
+  namespace: production
+  labels:
+    app: techkraft-flask-api
+    component: backend
+    version: v1
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: techkraft-flask-api
+  template:
+    metadata:
+      labels:
+        app: techkraft-flask-api
+        component: backend
+        version: v1
+    spec:
+      # Pod-level security context
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+
+      # Don't mount the default service account token
+      automountServiceAccountToken: false
+
+      # Spread pods across nodes for HA
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: techkraft-flask-api
+
+      terminationGracePeriodSeconds: 30
+
+      containers:
+        - name: api
+          image: ghcr.io/techkraft/flask-api:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 5000
+              protocol: TCP
+
+          # Environment variables from ConfigMap
+          envFrom:
+            - configMapRef:
+                name: techkraft-flask-config
+
+          # Resource limits and requests
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+
+          # Startup probe - for slow-starting containers
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 10
+
+          # Liveness probe - restart container if it deadlocks
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+            successThreshold: 1
+
+          # Readiness probe - stop routing traffic if not ready
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+            successThreshold: 1
+
+          # Container-level security context
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+
+          # Tmp volume for Flask (since rootfs is read-only)
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 50Mi
+
+---
+# ---------------------------------------------------------------------------
+# Service - ClusterIP for internal access (Ingress-ready)
+# ---------------------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: techkraft-flask-api
+  namespace: production
+  labels:
+    app: techkraft-flask-api
+    component: backend
+spec:
+  type: ClusterIP
+  selector:
+    app: techkraft-flask-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+
+---
+# ---------------------------------------------------------------------------
+# HorizontalPodAutoscaler - Scale based on CPU and memory
+# ---------------------------------------------------------------------------
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: techkraft-flask-api
+  namespace: production
+  labels:
+    app: techkraft-flask-api
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: techkraft-flask-api
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 75
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 60
+      policies:
+        - type: Pods
+          value: 2
+          periodSeconds: 60
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 120

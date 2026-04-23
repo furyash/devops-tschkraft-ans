@@ -1,0 +1,14 @@
+{
+  "alert_threshold": 80.0,
+  "notification_email": "ops@techkraft.com",
+  "regions": [
+    "us-east-1",
+    "us-west-2"
+  ],
+  "instance_tag_keys": [
+    "Name",
+    "Environment",
+    "Project",
+    "Owner"
+  ]
+}
